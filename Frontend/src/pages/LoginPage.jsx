@@ -87,7 +87,7 @@ export default function LoginPage() {
                 autoComplete="current-password"
                 {...register('password')}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white focus:border-amber-400 focus:outline-none"
-                placeholder="••••••••"
+                placeholder={'\u2022'.repeat(8)}
               />
               {errors.password && (
                 <p className="mt-1 text-xs text-rose-400">{errors.password.message}</p>

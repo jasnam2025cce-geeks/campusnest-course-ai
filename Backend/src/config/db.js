@@ -1,18 +1,24 @@
-import dns from 'node:dns';
 import mongoose from 'mongoose';
 
-export async function connectDB(mongoUri) {
-  if (!mongoUri) {
-    throw new Error('MONGODB_URI is missing in .env');
+async function connectDB() {
+  const uri = process.env.MONGODB_URI?.trim();
+
+  if (!uri) {
+    throw new Error('MONGODB_URI is not defined in .env');
   }
 
   try {
-    dns.setServers(['8.8.8.8', '1.1.1.1']);
-  } catch {
-    // Ignore if setting custom DNS servers is not permitted in the environment
-  }
+    await mongoose.connect(uri, {
+      serverSelectionTimeoutMS: 15000,
+    });
 
-  mongoose.set('strictQuery', true);
-  await mongoose.connect(mongoUri);
-  console.log('MongoDB connected');
+    console.log('MongoDB connected successfully!');
+  } catch (err) {
+    console.error('MongoDB connection failed:', err.name);
+    console.error(err.message);
+
+    throw err;
+  }
 }
+
+export default connectDB;

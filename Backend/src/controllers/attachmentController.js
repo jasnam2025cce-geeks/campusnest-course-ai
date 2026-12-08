@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import Assignment from '../models/Assignment.js';
 import Attachment from '../models/Attachment.js';
+import DocumentChunk from '../models/DocumentChunk.js';
 import Activity from '../models/Activity.js';
 import AppError from '../utils/AppError.js';
 
@@ -149,6 +150,87 @@ export async function listAssignmentAttachments(req, res, next) {
     res.status(200).json({
       success: true,
       data: attachments,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteAssignmentAttachment(req, res, next) {
+  try {
+    const assignment = await Assignment.findOne({
+      _id: req.params.id,
+      workspaceId: req.user.workspaceId,
+    });
+
+    if (!assignment) {
+      return next(new AppError('Assignment not found in your workspace', 404, 'NOT_FOUND'));
+    }
+
+    const attachment = await Attachment.findOne({
+      _id: req.params.attachmentId,
+      assignmentId: assignment._id,
+      workspaceId: req.user.workspaceId,
+    });
+
+    if (!attachment) {
+      return next(new AppError('Attachment not found in your workspace', 404, 'NOT_FOUND'));
+    }
+
+    const canDelete =
+      req.user.role === 'admin' ||
+      attachment.uploadedBy?.toString() === req.user._id.toString() ||
+      assignment.createdBy?.toString() === req.user._id.toString();
+
+    if (!canDelete) {
+      return next(
+        new AppError('You do not have permission to delete this attachment', 403, 'FORBIDDEN')
+      );
+    }
+
+    await DocumentChunk.deleteMany({
+      attachmentId: attachment._id,
+      workspaceId: req.user.workspaceId,
+    });
+
+    const localMatch = attachment.publicId?.match(/^local\/([^/]+)\/(.+)$/);
+    if (localMatch) {
+      const workspaceUploadDir = path.resolve(
+        process.cwd(),
+        'uploads',
+        String(req.user.workspaceId)
+      );
+      const safeFileName = path.basename(localMatch[2]);
+      const fullPath = path.resolve(workspaceUploadDir, safeFileName);
+      if (fullPath.startsWith(`${workspaceUploadDir}${path.sep}`)) {
+        await fs.unlink(fullPath).catch((err) => {
+          if (err.code !== 'ENOENT') {
+            console.error('Failed to remove local attachment file:', err.message);
+          }
+        });
+      }
+    }
+
+    await attachment.deleteOne();
+
+    await Activity.create({
+      workspaceId: req.user.workspaceId,
+      actorId: req.user._id,
+      action: 'attachment_deleted',
+      entityType: 'attachment',
+      entityId: attachment._id,
+      meta: {
+        assignmentId: assignment._id,
+        originalName: attachment.originalName,
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: 'Attachment deleted',
+      data: {
+        attachmentId: attachment._id,
+      },
     });
   } catch (err) {
     next(err);

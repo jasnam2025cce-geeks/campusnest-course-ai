@@ -2,6 +2,10 @@ import Assignment from '../models/Assignment.js';
 import Activity from '../models/Activity.js';
 import AppError from '../utils/AppError.js';
 
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function canModifyAssignment(assignment, user) {
   if (user.role === 'admin') {
     return true;
@@ -108,9 +112,26 @@ export async function getAssignmentStats(req, res, next) {
 
 export async function createAssignment(req, res, next) {
   try {
+    const normalizedTitle = req.body.title.trim();
+
+    const existingDuplicate = await Assignment.findOne({
+      workspaceId: req.user.workspaceId,
+      title: { $regex: `^${escapeRegex(normalizedTitle)}$`, $options: 'i' },
+    }).select('_id');
+
+    if (existingDuplicate) {
+      return next(
+        new AppError(
+          'An assignment with this title already exists in your workspace.',
+          409,
+          'DUPLICATE_ASSIGNMENT'
+        )
+      );
+    }
+
     const assignment = await Assignment.create({
       workspaceId: req.user.workspaceId,
-      title: req.body.title,
+      title: normalizedTitle,
       description: req.body.description,
       status: req.body.status || 'todo',
       priority: req.body.priority || 'medium',
@@ -174,6 +195,25 @@ export async function updateAssignment(req, res, next) {
       return next(
         new AppError('You do not have permission to edit this assignment', 403, 'FORBIDDEN')
       );
+    }
+
+    if ('title' in req.body && typeof req.body.title === 'string') {
+      const normalizedTitle = req.body.title.trim();
+      const duplicateOther = await Assignment.findOne({
+        _id: { $ne: assignment._id },
+        workspaceId: req.user.workspaceId,
+        title: { $regex: `^${escapeRegex(normalizedTitle)}$`, $options: 'i' },
+      }).select('_id');
+
+      if (duplicateOther) {
+        return next(
+          new AppError(
+            'Another assignment with this title already exists in your workspace.',
+            409,
+            'DUPLICATE_ASSIGNMENT'
+          )
+        );
+      }
     }
 
     const allowedFields = ['title', 'description', 'status', 'priority', 'dueDate', 'assigneeId'];

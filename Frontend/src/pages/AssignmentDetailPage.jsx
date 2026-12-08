@@ -4,6 +4,82 @@ import { Sparkles, Upload, Database, MessageSquare, Trash2 } from 'lucide-react'
 import axiosClient from '../api/axiosClient';
 import AppShell from '../components/layout/AppShell';
 
+function renderInlineFormatting(text) {
+  const segments = String(text || '').split(/(\*\*[^*]+\*\*)/g);
+  return segments.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return part;
+  });
+}
+
+function renderFormattedAnswer(answer) {
+  if (!answer || typeof answer !== 'string') return null;
+
+  const lines = answer.replace(/\r\n/g, '\n').split('\n');
+  const blocks = [];
+  let paragraphLines = [];
+  let listItems = [];
+
+  const flushParagraph = () => {
+    if (paragraphLines.length > 0) {
+      blocks.push({ type: 'paragraph', text: paragraphLines.join(' ') });
+      paragraphLines = [];
+    }
+  };
+
+  const flushList = () => {
+    if (listItems.length > 0) {
+      blocks.push({ type: 'list', items: listItems });
+      listItems = [];
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushParagraph();
+      flushList();
+      continue;
+    }
+
+    const bulletMatch = line.match(/^(?:[-*\u2022]|\d+[.)])\s+(.+)$/);
+    if (bulletMatch) {
+      flushParagraph();
+      listItems.push(bulletMatch[1]);
+    } else {
+      flushList();
+      paragraphLines.push(line);
+    }
+  }
+
+  flushParagraph();
+  flushList();
+
+  return blocks.map((block, idx) => {
+    if (block.type === 'list') {
+      return (
+        <ul key={idx} className="list-disc pl-5 space-y-1.5 text-slate-200">
+          {block.items.map((item, itemIdx) => (
+            <li key={itemIdx}>{renderInlineFormatting(item)}</li>
+          ))}
+        </ul>
+      );
+    }
+
+    return (
+      <p key={idx} className="text-slate-200 leading-relaxed">
+        {renderInlineFormatting(block.text)}
+      </p>
+    );
+  });
+}
+
 export default function AssignmentDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -17,6 +93,7 @@ export default function AssignmentDetailPage() {
   const [fileToUpload, setFileToUpload] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [indexingId, setIndexingId] = useState('');
+  const [deletingAttachmentId, setDeletingAttachmentId] = useState('');
 
   const [question, setQuestion] = useState('');
   const [ragAnswer, setRagAnswer] = useState(null);
@@ -111,6 +188,19 @@ export default function AssignmentDetailPage() {
       setError(err.response?.data?.message || 'Could not index attachment');
     } finally {
       setIndexingId('');
+    }
+  };
+
+  const handleDeleteAttachment = async (attachmentId) => {
+    setDeletingAttachmentId(attachmentId);
+    setError('');
+    try {
+      await axiosClient.delete(`/assignments/${id}/attachments/${attachmentId}`);
+      setAttachments((prev) => prev.filter((att) => att._id !== attachmentId));
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not remove attachment');
+    } finally {
+      setDeletingAttachmentId('');
     }
   };
 
@@ -260,7 +350,7 @@ export default function AssignmentDetailPage() {
             disabled={!fileToUpload || uploading}
             className="rounded-lg bg-slate-800 border border-slate-700 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-700 disabled:opacity-40"
           >
-            {uploading ? 'Uploading...' : 'Upload File (≤ 5 MB)'}
+            {uploading ? 'Uploading...' : 'Upload File (\u2264 5 MB)'}
           </button>
         </form>
 
@@ -273,14 +363,14 @@ export default function AssignmentDetailPage() {
                 key={att._id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs"
               >
-                <div>
-                  <span className="font-medium text-white">{att.originalName}</span>
+                <div className="min-w-0">
+                  <span className="font-medium text-white break-all">{att.originalName}</span>
                   <span className="ml-2 text-slate-400">
-                    ({Math.ceil(att.sizeBytes / 1024)} KB • {att.mimeType})
+                    ({Math.ceil(att.sizeBytes / 1024)} KB &bull; {att.mimeType})
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   {att.indexedAt ? (
                     <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
                       Indexed for RAG
@@ -288,14 +378,25 @@ export default function AssignmentDetailPage() {
                   ) : (
                     <button
                       type="button"
-                      disabled={indexingId === att._id}
+                      disabled={indexingId === att._id || deletingAttachmentId === att._id}
                       onClick={() => handleIndexAttachment(att._id)}
-                      className="inline-flex items-center gap-1 rounded bg-indigo-950 border border-indigo-500/30 px-2.5 py-1 text-indigo-200 hover:bg-indigo-900"
+                      className="inline-flex items-center gap-1 rounded bg-indigo-950 border border-indigo-500/30 px-2.5 py-1 text-indigo-200 hover:bg-indigo-900 disabled:opacity-50"
                     >
                       <Database className="h-3 w-3" />
                       {indexingId === att._id ? 'Indexing...' : 'Index for RAG'}
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    disabled={deletingAttachmentId === att._id || indexingId === att._id}
+                    onClick={() => handleDeleteAttachment(att._id)}
+                    aria-label={`Remove ${att.originalName}`}
+                    className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-950/40 px-2.5 py-1 text-rose-300 hover:bg-rose-900/50 disabled:opacity-50 transition"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {deletingAttachmentId === att._id ? 'Removing...' : 'Remove'}
+                  </button>
                 </div>
               </div>
             ))}
@@ -328,16 +429,34 @@ export default function AssignmentDetailPage() {
         </form>
 
         {ragAnswer && (
-          <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-sm text-slate-200 space-y-2">
-            <p className="whitespace-pre-line">{ragAnswer.answer}</p>
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-5 text-sm text-slate-200 space-y-4">
+            <div className="space-y-3 leading-relaxed">
+              {renderFormattedAnswer(ragAnswer.answer)}
+            </div>
             {Array.isArray(ragAnswer.sources) && ragAnswer.sources.length > 0 && (
-              <div className="pt-2 border-t border-slate-800 text-xs text-slate-400">
-                <span className="font-semibold text-slate-300">Sources: </span>
-                {ragAnswer.sources.map((src, i) => (
-                  <span key={i} className="mr-2">
-                    [Chunk #{src.chunkIndex}]
-                  </span>
-                ))}
+              <div className="pt-3 border-t border-slate-800/90 space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Sources Referenced
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {ragAnswer.sources.map((src, i) => (
+                    <span
+                      key={`${src.attachmentId || 'src'}-${src.chunkIndex}-${i}`}
+                      title={src.preview || ''}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs text-slate-300"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                      {src.fileName ? (
+                        <>
+                          <span className="font-medium text-white">{src.fileName}</span>
+                          <span className="text-slate-400">&bull; Chunk #{src.chunkIndex}</span>
+                        </>
+                      ) : (
+                        <span>Chunk #{src.chunkIndex}</span>
+                      )}
+                    </span>
+                  ))}
+                </div>
               </div>
             )}
           </div>

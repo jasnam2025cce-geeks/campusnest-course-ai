@@ -92,7 +92,7 @@ export default function AdminAuditLogsPage() {
                     </span>
                   </td>
                   <td className="py-3 px-4">{entry.userId?.email || 'anonymous'}</td>
-                  <td className="py-3 px-4 font-mono text-slate-400">{entry.ip || '—'}</td>
+                  <td className="py-3 px-4 font-mono text-slate-400">{entry.ip || '\u2014'}</td>
                 </tr>
               ))}
             </tbody>

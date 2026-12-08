@@ -17,6 +17,7 @@ const createAssignmentSchema = z.object({
 export default function CreateAssignmentPage() {
   const navigate = useNavigate();
   const [serverError, setServerError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const {
     register,
@@ -34,22 +35,27 @@ export default function CreateAssignmentPage() {
   });
 
   const onSubmit = async (values) => {
+    if (submitting) return;
+    setSubmitting(true);
     setServerError('');
     try {
       const payload = {
-        title: values.title,
-        description: values.description,
+        title: values.title.trim(),
+        description: values.description.trim(),
         status: values.status,
         priority: values.priority,
         dueDate: values.dueDate ? new Date(values.dueDate).toISOString() : null,
       };
       const res = await axiosClient.post('/assignments', payload);
-      const createdId = res.data?.data?._id;
+      const createdId = res.data?.data?.assignment?._id || res.data?.data?._id;
       navigate(createdId ? `/assignments/${createdId}` : '/assignments', { replace: true });
     } catch (err) {
       setServerError(err.response?.data?.message || 'Could not create assignment');
+      setSubmitting(false);
     }
   };
+
+  const isBusy = isSubmitting || submitting;
 
   return (
     <AppShell>
@@ -136,15 +142,16 @@ export default function CreateAssignmentPage() {
           <div className="pt-2 flex items-center gap-3">
             <button
               type="submit"
-              disabled={isSubmitting}
-              className="rounded-lg bg-amber-400 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60 transition"
+              disabled={isBusy}
+              className="rounded-lg bg-amber-400 px-5 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60 disabled:cursor-not-allowed transition"
             >
-              {isSubmitting ? 'Saving...' : 'Create Assignment'}
+              {isBusy ? 'Saving...' : 'Create Assignment'}
             </button>
             <button
               type="button"
+              disabled={isBusy}
               onClick={() => navigate('/assignments')}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-300 hover:bg-slate-700 transition"
+              className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-medium text-slate-300 hover:bg-slate-700 disabled:opacity-60 transition"
             >
               Cancel
             </button>

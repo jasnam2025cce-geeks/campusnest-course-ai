@@ -8,32 +8,38 @@ export function AuthProvider({ children }) {
   const [workspace, setWorkspace] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchMe = useCallback(async () => {
+  const fetchMe = useCallback(async (signal) => {
     try {
-      const res = await axiosClient.get('/auth/me');
+      const res = await axiosClient.get('auth/me', { signal });
+      if (signal?.aborted) return;
       setUser(res.data?.data?.user || null);
       setWorkspace(res.data?.data?.workspace || null);
     } catch {
+      if (signal?.aborted) return;
       setUser(null);
       setWorkspace(null);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    fetchMe();
+    const controller = new AbortController();
+    fetchMe(controller.signal);
+    return () => controller.abort();
   }, [fetchMe]);
 
   const login = async (credentials) => {
-    const res = await axiosClient.post('/auth/login', credentials);
+    const res = await axiosClient.post('auth/login', credentials);
     setUser(res.data?.data?.user || null);
     setWorkspace(res.data?.data?.workspace || null);
     return res.data?.data;
   };
 
   const register = async (payload) => {
-    const res = await axiosClient.post('/auth/register', payload);
+    const res = await axiosClient.post('auth/register', payload);
     setUser(res.data?.data?.user || null);
     setWorkspace(res.data?.data?.workspace || null);
     return res.data?.data;
@@ -41,7 +47,7 @@ export function AuthProvider({ children }) {
 
   const logout = async () => {
     try {
-      await axiosClient.post('/auth/logout');
+      await axiosClient.post('auth/logout');
     } finally {
       setUser(null);
       setWorkspace(null);

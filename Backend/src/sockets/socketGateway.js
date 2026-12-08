@@ -6,6 +6,8 @@ import Message from '../models/Message.js';
 import { hashToken } from '../middleware/authenticate.js';
 import { sanitizeText } from '../utils/sanitizeOutput.js';
 
+let ioInstance = null;
+
 function parseCookieHeader(cookieHeader = '') {
   const cookies = {};
   for (const part of cookieHeader.split(';')) {
@@ -19,7 +21,7 @@ function parseCookieHeader(cookieHeader = '') {
   return cookies;
 }
 
-export function attachSocketGateway(httpServer) {
+export function initSocketServer(httpServer) {
   const io = new Server(httpServer, {
     cors: {
       origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
@@ -96,5 +98,14 @@ export function attachSocketGateway(httpServer) {
     });
   });
 
+  ioInstance = io;
   return io;
+}
+
+export function attachSocketGateway(httpServer) {
+  return initSocketServer(httpServer);
+}
+
+export function getIO() {
+  return ioInstance;
 }

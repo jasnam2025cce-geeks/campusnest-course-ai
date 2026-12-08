@@ -1,25 +1,31 @@
-import http from 'node:http';
 import 'dotenv/config';
+import dns from 'node:dns';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
 import app from './app.js';
-import { connectDB } from './config/db.js';
-import { attachSocketGateway } from './sockets/socketGateway.js';
+import connectDB from './config/db.js';
+import { initSocketServer } from './sockets/socketGateway.js';
+
+dns.setServers(['1.1.1.1', '8.8.8.8']);
 
 const PORT = process.env.PORT || 5000;
 
-async function startServer() {
-  try {
-    await connectDB(process.env.MONGODB_URI);
-    const httpServer = http.createServer(app);
-    const io = attachSocketGateway(httpServer);
-    app.set('io', io);
+export async function startServer() {
+  await connectDB();
+  const server = http.createServer(app);
+  initSocketServer(server);
 
-    httpServer.listen(PORT, () => {
-      console.log(`CampusNest API + Socket.io running on http://localhost:${PORT}`);
-    });
-  } catch (err) {
-    console.error('Failed to start server:', err.message);
-    process.exit(1);
-  }
+  server.listen(PORT, () => {
+    console.log(`CampusNest API + Socket.io running on http://localhost:${PORT}`);
+  });
+
+  return server;
 }
 
-startServer();
+const isMainModule = process.argv[1] === fileURLToPath(import.meta.url);
+if (isMainModule) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err.message);
+    process.exit(1);
+  });
+}
