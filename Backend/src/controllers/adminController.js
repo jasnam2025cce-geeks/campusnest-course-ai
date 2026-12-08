@@ -1,7 +1,10 @@
+import bcrypt from 'bcryptjs';
 import User from '../models/User.js';
 import AuditLog from '../models/AuditLog.js';
+import Activity from '../models/Activity.js';
 import AppError from '../utils/AppError.js';
 import { recordAuditLog } from '../services/auditService.js';
+import { emitToWorkspace } from '../sockets/socketGateway.js';
 
 export async function listWorkspaceMembers(req, res, next) {
   try {
@@ -12,6 +15,87 @@ export async function listWorkspaceMembers(req, res, next) {
     res.status(200).json({
       success: true,
       data: members,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function addWorkspaceMember(req, res, next) {
+  try {
+    const normalizedEmail = req.body.email.toLowerCase().trim();
+    const existingUser = await User.findOne({ email: normalizedEmail }).select('_id workspaceId');
+
+    if (existingUser) {
+      const sameWorkspace =
+        existingUser.workspaceId?.toString() === req.user.workspaceId.toString();
+      return next(
+        new AppError(
+          sameWorkspace
+            ? 'A member with this email already exists in your workspace'
+            : 'An account with this email is already registered',
+          409,
+          'DUPLICATE_EMAIL'
+        )
+      );
+    }
+
+    const saltRounds = Math.max(10, Number(process.env.BCRYPT_SALT_ROUNDS) || 12);
+    const passwordHash = await bcrypt.hash(req.body.password, saltRounds);
+
+    const newMember = await User.create({
+      name: req.body.name.trim(),
+      email: normalizedEmail,
+      passwordHash,
+      role: req.body.role || 'member',
+      workspaceId: req.user.workspaceId,
+      isActive: true,
+    });
+
+    await Promise.all([
+      recordAuditLog({
+        req,
+        userId: req.user._id,
+        workspaceId: req.user.workspaceId,
+        event: 'member_added',
+        outcome: 'success',
+        meta: {
+          targetUserId: newMember._id,
+          targetEmail: newMember.email,
+          role: newMember.role,
+        },
+      }),
+      Activity.create({
+        workspaceId: req.user.workspaceId,
+        actorId: req.user._id,
+        action: 'member_added',
+        entityType: 'member',
+        entityId: newMember._id,
+        meta: {
+          name: newMember.name,
+          email: newMember.email,
+          role: newMember.role,
+        },
+      }),
+    ]);
+
+    const memberPayload = {
+      _id: newMember._id,
+      name: newMember.name,
+      email: newMember.email,
+      role: newMember.role,
+      isActive: newMember.isActive,
+      createdAt: newMember.createdAt,
+    };
+
+    emitToWorkspace(req.user.workspaceId, 'member:added', {
+      member: memberPayload,
+      actorId: req.user._id,
+    });
+
+    res.status(201).json({
+      success: true,
+      data: memberPayload,
     });
   } catch (err) {
     next(err);

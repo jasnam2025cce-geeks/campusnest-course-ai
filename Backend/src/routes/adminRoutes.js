@@ -5,6 +5,7 @@ import authorize from '../middleware/authorize.js';
 import validate from '../middleware/validate.js';
 import {
   listWorkspaceMembers,
+  addWorkspaceMember,
   updateWorkspaceMember,
   listWorkspaceAuditLogs,
 } from '../controllers/adminController.js';
@@ -13,6 +14,13 @@ const router = Router();
 
 const memberIdSchema = z.object({
   id: z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid member ID'),
+});
+
+const createMemberSchema = z.object({
+  name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
+  email: z.string().trim().email('Enter a valid email address').max(160),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  role: z.enum(['admin', 'member']).default('member'),
 });
 
 const updateMemberSchema = z
@@ -33,6 +41,7 @@ const auditQuerySchema = z.object({
 router.use(authenticate, authorize('admin'));
 
 router.get('/members', listWorkspaceMembers);
+router.post('/members', validate({ body: createMemberSchema }), addWorkspaceMember);
 router.patch(
   '/members/:id',
   validate({ params: memberIdSchema, body: updateMemberSchema }),

@@ -47,6 +47,7 @@ export default function AdminAuditLogsPage() {
           <option value="failed_login">failed_login</option>
           <option value="logout">logout</option>
           <option value="role_change">role_change</option>
+          <option value="member_added">member_added</option>
           <option value="member_status_change">member_status_change</option>
         </select>
       </div>
