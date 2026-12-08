@@ -7,6 +7,7 @@ import DocumentChunk from '../models/DocumentChunk.js';
 import AiRequest from '../models/AiRequest.js';
 import AppError from '../utils/AppError.js';
 import { sanitizeText } from '../utils/sanitizeOutput.js';
+import { emitToWorkspace } from '../sockets/socketGateway.js';
 
 const require = createRequire(import.meta.url);
 const { PDFParse } = require('pdf-parse');
@@ -407,6 +408,12 @@ export async function summarizeAssignment(req, res, next) {
       tokensUsed: aiResult.tokensUsed,
     });
 
+    emitToWorkspace(req.user.workspaceId, 'assignment:summarized', {
+      assignmentId: assignment._id,
+      aiSummary: assignment.aiSummary,
+      actorId: req.user._id,
+    });
+
     res.status(200).json({
       success: true,
       cached: false,
@@ -455,6 +462,14 @@ export async function indexAttachmentForRag(req, res, next) {
 
     attachment.indexedAt = new Date();
     await attachment.save();
+
+    emitToWorkspace(req.user.workspaceId, 'attachment:indexed', {
+      attachmentId: attachment._id,
+      assignmentId: attachment.assignmentId,
+      indexedAt: attachment.indexedAt,
+      chunksIndexed: docsToInsert.length,
+      actorId: req.user._id,
+    });
 
     res.status(200).json({
       success: true,

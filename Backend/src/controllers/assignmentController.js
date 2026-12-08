@@ -1,6 +1,7 @@
 import Assignment from '../models/Assignment.js';
 import Activity from '../models/Activity.js';
 import AppError from '../utils/AppError.js';
+import { emitToWorkspace } from '../sockets/socketGateway.js';
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -27,12 +28,26 @@ export async function listAssignments(req, res, next) {
     if (req.query.priority) {
       filter.priority = req.query.priority;
     }
+
+    const andConditions = [];
+    if (req.query.mine === 'true') {
+      andConditions.push({
+        $or: [{ createdBy: req.user._id }, { assigneeId: req.user._id }],
+      });
+    }
     if (req.query.search) {
       const escaped = req.query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.$or = [
-        { title: { $regex: escaped, $options: 'i' } },
-        { description: { $regex: escaped, $options: 'i' } },
-      ];
+      andConditions.push({
+        $or: [
+          { title: { $regex: escaped, $options: 'i' } },
+          { description: { $regex: escaped, $options: 'i' } },
+        ],
+      });
+    }
+    if (andConditions.length === 1) {
+      Object.assign(filter, andConditions[0]);
+    } else if (andConditions.length > 1) {
+      filter.$and = andConditions;
     }
 
     const [items, total] = await Promise.all([
@@ -140,6 +155,9 @@ export async function createAssignment(req, res, next) {
       createdBy: req.user._id,
     });
 
+    await assignment.populate('createdBy', 'name email role');
+    await assignment.populate('assigneeId', 'name email role');
+
     await Activity.create({
       workspaceId: req.user.workspaceId,
       actorId: req.user._id,
@@ -147,6 +165,11 @@ export async function createAssignment(req, res, next) {
       entityType: 'assignment',
       entityId: assignment._id,
       meta: { title: assignment.title },
+    });
+
+    emitToWorkspace(req.user.workspaceId, 'assignment:created', {
+      assignment,
+      actorId: req.user._id,
     });
 
     res.status(201).json({
@@ -228,6 +251,8 @@ export async function updateAssignment(req, res, next) {
     }
 
     await assignment.save();
+    await assignment.populate('createdBy', 'name email role');
+    await assignment.populate('assigneeId', 'name email role');
 
     await Activity.create({
       workspaceId: req.user.workspaceId,
@@ -236,6 +261,11 @@ export async function updateAssignment(req, res, next) {
       entityType: 'assignment',
       entityId: assignment._id,
       meta: { title: assignment.title, status: assignment.status },
+    });
+
+    emitToWorkspace(req.user.workspaceId, 'assignment:updated', {
+      assignment,
+      actorId: req.user._id,
     });
 
     res.status(200).json({
@@ -273,6 +303,11 @@ export async function deleteAssignment(req, res, next) {
       entityType: 'assignment',
       entityId: assignment._id,
       meta: { title: assignment.title },
+    });
+
+    emitToWorkspace(req.user.workspaceId, 'assignment:deleted', {
+      assignmentId: assignment._id,
+      actorId: req.user._id,
     });
 
     res.status(200).json({

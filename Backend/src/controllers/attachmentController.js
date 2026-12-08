@@ -6,6 +6,7 @@ import Attachment from '../models/Attachment.js';
 import DocumentChunk from '../models/DocumentChunk.js';
 import Activity from '../models/Activity.js';
 import AppError from '../utils/AppError.js';
+import { emitToWorkspace } from '../sockets/socketGateway.js';
 
 function hasCloudinaryConfig() {
   return Boolean(
@@ -107,6 +108,8 @@ export async function uploadAssignmentAttachment(req, res, next) {
       publicId: stored.publicId,
     });
 
+    await attachment.populate('uploadedBy', 'name email role');
+
     await Activity.create({
       workspaceId: req.user.workspaceId,
       actorId: req.user._id,
@@ -118,6 +121,12 @@ export async function uploadAssignmentAttachment(req, res, next) {
         originalName: attachment.originalName,
         sizeBytes: attachment.sizeBytes,
       },
+    });
+
+    emitToWorkspace(req.user.workspaceId, 'attachment:created', {
+      attachment,
+      assignmentId: assignment._id,
+      actorId: req.user._id,
     });
 
     res.status(201).json({
@@ -223,6 +232,12 @@ export async function deleteAssignmentAttachment(req, res, next) {
         assignmentId: assignment._id,
         originalName: attachment.originalName,
       },
+    });
+
+    emitToWorkspace(req.user.workspaceId, 'attachment:deleted', {
+      attachmentId: attachment._id,
+      assignmentId: assignment._id,
+      actorId: req.user._id,
     });
 
     res.status(200).json({

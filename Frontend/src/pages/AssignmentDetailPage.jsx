@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Sparkles, Upload, Database, MessageSquare, Trash2 } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
+import { useWorkspaceSocket } from '../context/SocketContext';
 import AppShell from '../components/layout/AppShell';
 
 function renderInlineFormatting(text) {
@@ -83,6 +84,7 @@ function renderFormattedAnswer(answer) {
 export default function AssignmentDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { socket } = useWorkspaceSocket();
 
   const [assignment, setAssignment] = useState(null);
   const [attachments, setAttachments] = useState([]);
@@ -119,6 +121,60 @@ export default function AssignmentDetailPage() {
   useEffect(() => {
     loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    if (!socket || !id) return undefined;
+
+    const handleAssignmentUpdated = ({ assignment: updated }) => {
+      if (!updated || updated._id !== id) return;
+      setAssignment((prev) => (prev ? { ...prev, ...updated } : updated));
+    };
+
+    const handleAssignmentSummarized = ({ assignmentId, aiSummary }) => {
+      if (assignmentId !== id) return;
+      setAssignment((prev) => (prev ? { ...prev, aiSummary } : prev));
+    };
+
+    const handleAssignmentDeleted = ({ assignmentId }) => {
+      if (assignmentId !== id) return;
+      navigate('/assignments', { replace: true });
+    };
+
+    const handleAttachmentCreated = ({ attachment, assignmentId }) => {
+      if (!attachment || assignmentId !== id) return;
+      setAttachments((prev) =>
+        prev.some((att) => att._id === attachment._id) ? prev : [attachment, ...prev]
+      );
+    };
+
+    const handleAttachmentIndexed = ({ attachmentId, assignmentId, indexedAt }) => {
+      if (assignmentId !== id) return;
+      setAttachments((prev) =>
+        prev.map((att) => (att._id === attachmentId ? { ...att, indexedAt } : att))
+      );
+    };
+
+    const handleAttachmentDeleted = ({ attachmentId, assignmentId }) => {
+      if (assignmentId !== id) return;
+      setAttachments((prev) => prev.filter((att) => att._id !== attachmentId));
+    };
+
+    socket.on('assignment:updated', handleAssignmentUpdated);
+    socket.on('assignment:summarized', handleAssignmentSummarized);
+    socket.on('assignment:deleted', handleAssignmentDeleted);
+    socket.on('attachment:created', handleAttachmentCreated);
+    socket.on('attachment:indexed', handleAttachmentIndexed);
+    socket.on('attachment:deleted', handleAttachmentDeleted);
+
+    return () => {
+      socket.off('assignment:updated', handleAssignmentUpdated);
+      socket.off('assignment:summarized', handleAssignmentSummarized);
+      socket.off('assignment:deleted', handleAssignmentDeleted);
+      socket.off('attachment:created', handleAttachmentCreated);
+      socket.off('attachment:indexed', handleAttachmentIndexed);
+      socket.off('attachment:deleted', handleAttachmentDeleted);
+    };
+  }, [socket, id, navigate]);
 
   const handleStatusChange = async (newStatus) => {
     try {
@@ -428,33 +484,41 @@ export default function AssignmentDetailPage() {
           </button>
         </form>
 
-        {ragAnswer && (
+        {askingRag && (
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs text-slate-400 animate-pulse">
+            Searching indexed course documents and synthesizing answer...
+          </div>
+        )}
+
+        {!askingRag && ragAnswer && (
           <div className="rounded-xl border border-slate-800 bg-slate-950 p-5 text-sm text-slate-200 space-y-4">
             <div className="space-y-3 leading-relaxed">
               {renderFormattedAnswer(ragAnswer.answer)}
             </div>
             {Array.isArray(ragAnswer.sources) && ragAnswer.sources.length > 0 && (
-              <div className="pt-3 border-t border-slate-800/90 space-y-2">
+              <div className="pt-3 border-t border-slate-800/90 space-y-2.5">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                  Sources Referenced
+                  Sources Referenced ({ragAnswer.sources.length})
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {ragAnswer.sources.map((src, i) => (
-                    <span
+                    <div
                       key={`${src.attachmentId || 'src'}-${src.chunkIndex}-${i}`}
-                      title={src.preview || ''}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900 px-2.5 py-1 text-xs text-slate-300"
+                      className="rounded-lg border border-slate-800 bg-slate-900/90 px-3 py-2 text-xs"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
-                      {src.fileName ? (
-                        <>
-                          <span className="font-medium text-white">{src.fileName}</span>
-                          <span className="text-slate-400">&bull; Chunk #{src.chunkIndex}</span>
-                        </>
-                      ) : (
-                        <span>Chunk #{src.chunkIndex}</span>
+                      <div className="flex items-center gap-1.5 font-medium text-white">
+                        <span className="h-1.5 w-1.5 rounded-full bg-amber-400 shrink-0" />
+                        <span className="truncate">{src.fileName || 'Document'}</span>
+                        <span className="text-slate-400 shrink-0">
+                          &bull; Chunk #{src.chunkIndex}
+                        </span>
+                      </div>
+                      {src.preview && (
+                        <p className="mt-1 text-[11px] text-slate-400 line-clamp-2">
+                          {src.preview}
+                        </p>
                       )}
-                    </span>
+                    </div>
                   ))}
                 </div>
               </div>
