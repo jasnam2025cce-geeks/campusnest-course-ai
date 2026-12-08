@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import Message from '../models/Message.js';
 import { hashToken } from '../middleware/authenticate.js';
 import { sanitizeText } from '../utils/sanitizeOutput.js';
+import { createCorsOptions } from '../utils/corsConfig.js';
 
 let ioInstance = null;
 
@@ -23,10 +24,7 @@ function parseCookieHeader(cookieHeader = '') {
 
 export function initSocketServer(httpServer) {
   const io = new Server(httpServer, {
-    cors: {
-      origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
-      credentials: true,
-    },
+    cors: createCorsOptions(),
   });
 
   io.use(async (socket, next) => {
@@ -108,4 +106,9 @@ export function attachSocketGateway(httpServer) {
 
 export function getIO() {
   return ioInstance;
+}
+
+export function emitToWorkspace(workspaceId, event, payload) {
+  if (!ioInstance || !workspaceId) return;
+  ioInstance.to(`workspace:${workspaceId}`).emit(event, payload);
 }

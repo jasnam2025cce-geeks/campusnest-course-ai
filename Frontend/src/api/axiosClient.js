@@ -2,12 +2,23 @@ import axios from 'axios';
 
 const rawBaseUrl = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api';
 
-const allowedHosts = new Set(
-  (import.meta.env.VITE_ALLOWED_API_HOSTS || 'localhost:5000,127.0.0.1:5000')
-    .split(',')
-    .map((h) => h.trim().toLowerCase())
-    .filter(Boolean)
-);
+const configuredHosts = (
+  import.meta.env.VITE_ALLOWED_API_HOSTS || 'localhost:5000,127.0.0.1:5000'
+)
+  .split(',')
+  .map((h) => h.trim().toLowerCase())
+  .filter(Boolean);
+
+try {
+  const baseHost = new URL(rawBaseUrl, window.location.origin).host.toLowerCase();
+  if (baseHost) {
+    configuredHosts.push(baseHost);
+  }
+} catch {
+  // Ignore malformed base URL here; axios will reject invalid URLs on request
+}
+
+const allowedHosts = new Set(configuredHosts);
 
 const axiosClient = axios.create({
   baseURL: rawBaseUrl,

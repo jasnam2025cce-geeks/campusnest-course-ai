@@ -11,16 +11,12 @@ import aiRoutes from './routes/aiRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import realtimeRoutes from './routes/realtimeRoutes.js';
 import { notFound, errorHandler } from './middleware/errorHandler.js';
+import { createCorsOptions } from './utils/corsConfig.js';
 
 const app = express();
 
 app.use(helmet());
-app.use(
-  cors({
-    origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
-    credentials: true,
-  })
-);
+app.use(cors(createCorsOptions()));
 app.use(globalRateLimiter);
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
