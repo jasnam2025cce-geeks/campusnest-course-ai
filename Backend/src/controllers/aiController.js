@@ -19,7 +19,7 @@ function chunkText(rawText, maxChunkSize = 750, overlap = 100) {
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-  if (!normalized) return [];
+  if (!normalized) return []; 
 
   const chunks = [];
   let start = 0;

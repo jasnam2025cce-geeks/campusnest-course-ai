@@ -25,6 +25,12 @@ const attachmentSchema = new mongoose.Schema(
       trim: true,
       maxlength: 255,
     },
+    fileHash: {
+      type: String,
+      trim: true,
+      index: true,
+      default: null,
+    },
     mimeType: {
       type: String,
       required: true,
@@ -58,5 +64,6 @@ const attachmentSchema = new mongoose.Schema(
 );
 
 attachmentSchema.index({ workspaceId: 1, assignmentId: 1 });
+attachmentSchema.index({ workspaceId: 1, assignmentId: 1, fileHash: 1 });
 
 export default mongoose.model('Attachment', attachmentSchema);

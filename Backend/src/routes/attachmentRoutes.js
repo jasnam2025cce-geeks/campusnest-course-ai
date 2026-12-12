@@ -7,6 +7,7 @@ import { handleSingleFileUpload } from '../middleware/upload.js';
 import {
   uploadAssignmentAttachment,
   listAssignmentAttachments,
+  getAssignmentAttachmentContent,
   deleteAssignmentAttachment,
 } from '../controllers/attachmentController.js';
 
@@ -18,7 +19,7 @@ const assignmentIdParamsSchema = z.object({
   id: objectIdSchema,
 });
 
-const attachmentDeleteParamsSchema = z.object({
+const attachmentItemParamsSchema = z.object({
   id: objectIdSchema,
   attachmentId: objectIdSchema,
 });
@@ -31,6 +32,12 @@ router.get(
   listAssignmentAttachments
 );
 
+router.get(
+  '/:id/attachments/:attachmentId/content',
+  validate({ params: attachmentItemParamsSchema }),
+  getAssignmentAttachmentContent
+);
+
 router.post(
   '/:id/attachments',
   validate({ params: assignmentIdParamsSchema }),
@@ -40,7 +47,7 @@ router.post(
 
 router.delete(
   '/:id/attachments/:attachmentId',
-  validate({ params: attachmentDeleteParamsSchema }),
+  validate({ params: attachmentItemParamsSchema }),
   deleteAssignmentAttachment
 );
 

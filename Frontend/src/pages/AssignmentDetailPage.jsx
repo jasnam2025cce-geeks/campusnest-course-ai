@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Sparkles, Upload, Database, MessageSquare, Trash2 } from 'lucide-react';
+import { Sparkles, Upload, Database, MessageSquare, Trash2, Eye, X } from 'lucide-react';
 import axiosClient from '../api/axiosClient';
 import { useWorkspaceSocket } from '../context/SocketContext';
 import AppShell from '../components/layout/AppShell';
@@ -85,6 +85,7 @@ export default function AssignmentDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { socket } = useWorkspaceSocket();
+  const fileInputRef = useRef(null);
 
   const [assignment, setAssignment] = useState(null);
   const [attachments, setAttachments] = useState([]);
@@ -94,12 +95,54 @@ export default function AssignmentDetailPage() {
   const [summaryLoading, setSummaryLoading] = useState(false);
   const [fileToUpload, setFileToUpload] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadNotice, setUploadNotice] = useState('');
   const [indexingId, setIndexingId] = useState('');
   const [deletingAttachmentId, setDeletingAttachmentId] = useState('');
+
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [viewerLoading, setViewerLoading] = useState(false);
+  const [viewerError, setViewerError] = useState('');
+  const [viewerDoc, setViewerDoc] = useState(null);
 
   const [question, setQuestion] = useState('');
   const [ragAnswer, setRagAnswer] = useState(null);
   const [askingRag, setAskingRag] = useState(false);
+
+  const revokeViewerUrl = useCallback((doc) => {
+    if (doc?.objectUrl) {
+      URL.revokeObjectURL(doc.objectUrl);
+    }
+  }, []);
+
+  const closeViewer = useCallback(() => {
+    setViewerOpen(false);
+    setViewerError('');
+    setViewerLoading(false);
+    setViewerDoc((prev) => {
+      revokeViewerUrl(prev);
+      return null;
+    });
+  }, [revokeViewerUrl]);
+
+  useEffect(() => {
+    return () => {
+      setViewerDoc((prev) => {
+        revokeViewerUrl(prev);
+        return null;
+      });
+    };
+  }, [revokeViewerUrl]);
+
+  useEffect(() => {
+    if (!viewerOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        closeViewer();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [viewerOpen, closeViewer]);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -141,7 +184,7 @@ export default function AssignmentDetailPage() {
     };
 
     const handleAttachmentCreated = ({ attachment, assignmentId }) => {
-      if (!attachment || assignmentId !== id) return;
+      if (!attachment?._id || assignmentId !== id) return;
       setAttachments((prev) =>
         prev.some((att) => att._id === attachment._id) ? prev : [attachment, ...prev]
       );
@@ -157,6 +200,14 @@ export default function AssignmentDetailPage() {
     const handleAttachmentDeleted = ({ attachmentId, assignmentId }) => {
       if (assignmentId !== id) return;
       setAttachments((prev) => prev.filter((att) => att._id !== attachmentId));
+      setViewerDoc((prev) => {
+        if (prev?._id === attachmentId) {
+          revokeViewerUrl(prev);
+          setViewerOpen(false);
+          return null;
+        }
+        return prev;
+      });
     };
 
     socket.on('assignment:updated', handleAssignmentUpdated);
@@ -174,7 +225,58 @@ export default function AssignmentDetailPage() {
       socket.off('attachment:indexed', handleAttachmentIndexed);
       socket.off('attachment:deleted', handleAttachmentDeleted);
     };
-  }, [socket, id, navigate]);
+  }, [socket, id, navigate, revokeViewerUrl]);
+
+  const handleOpenAttachment = async (att) => {
+    setViewerDoc((prev) => {
+      revokeViewerUrl(prev);
+      return {
+        _id: att._id,
+        originalName: att.originalName,
+        mimeType: att.mimeType,
+        sizeBytes: att.sizeBytes,
+        textContent: '',
+        objectUrl: '',
+      };
+    });
+    setViewerError('');
+    setViewerLoading(true);
+    setViewerOpen(true);
+
+    try {
+      const res = await axiosClient.get(`/assignments/${id}/attachments/${att._id}/content`, {
+        responseType: 'blob',
+      });
+      const blob = res.data;
+      const mimeType = blob.type || att.mimeType;
+
+      if (mimeType === 'text/plain') {
+        const textContent = await blob.text();
+        setViewerDoc({
+          _id: att._id,
+          originalName: att.originalName,
+          mimeType,
+          sizeBytes: att.sizeBytes,
+          textContent,
+          objectUrl: '',
+        });
+      } else {
+        const objectUrl = URL.createObjectURL(blob);
+        setViewerDoc({
+          _id: att._id,
+          originalName: att.originalName,
+          mimeType,
+          sizeBytes: att.sizeBytes,
+          textContent: '',
+          objectUrl,
+        });
+      }
+    } catch (err) {
+      setViewerError(err.response?.data?.message || 'Unable to load file preview in viewer.');
+    } finally {
+      setViewerLoading(false);
+    }
+  };
 
   const handleStatusChange = async (newStatus) => {
     try {
@@ -212,17 +314,30 @@ export default function AssignmentDetailPage() {
 
   const handleFileUpload = async (e) => {
     e.preventDefault();
-    if (!fileToUpload) return;
+    if (!fileToUpload || uploading) return;
 
     setUploading(true);
     setError('');
+    setUploadNotice('');
     try {
       const formData = new FormData();
       formData.append('file', fileToUpload);
       const res = await axiosClient.post(`/assignments/${id}/attachments`, formData);
-      setAttachments((prev) => [res.data?.data, ...prev]);
+      const created = res.data?.data;
+      if (created?._id) {
+        setAttachments((prev) =>
+          prev.some((att) => att._id === created._id) ? prev : [created, ...prev]
+        );
+      }
+      if (res.data?.duplicate) {
+        setUploadNotice(
+          res.data?.message || `${created?.originalName || 'File'} is already attached.`
+        );
+      }
       setFileToUpload(null);
-      e.target.reset();
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
     } catch (err) {
       setError(err.response?.data?.message || 'File upload failed (max 5 MB: PNG, JPEG, PDF, TXT)');
     } finally {
@@ -396,9 +511,14 @@ export default function AssignmentDetailPage() {
 
         <form onSubmit={handleFileUpload} className="flex flex-wrap items-center gap-3 mb-4">
           <input
+            ref={fileInputRef}
             type="file"
+            disabled={uploading}
             accept=".png,.jpg,.jpeg,.pdf,.txt,image/png,image/jpeg,application/pdf,text/plain"
-            onChange={(e) => setFileToUpload(e.target.files?.[0] || null)}
+            onChange={(e) => {
+              setUploadNotice('');
+              setFileToUpload(e.target.files?.[0] || null);
+            }}
             className="text-xs text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-slate-800 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-amber-300 hover:file:bg-slate-700"
           />
           <button
@@ -410,6 +530,10 @@ export default function AssignmentDetailPage() {
           </button>
         </form>
 
+        {uploadNotice && (
+          <p className="mb-3 text-xs text-amber-300">{uploadNotice}</p>
+        )}
+
         {attachments.length === 0 ? (
           <p className="text-xs text-slate-400">No files attached yet.</p>
         ) : (
@@ -419,14 +543,30 @@ export default function AssignmentDetailPage() {
                 key={att._id}
                 className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-xs"
               >
-                <div className="min-w-0">
-                  <span className="font-medium text-white break-all">{att.originalName}</span>
-                  <span className="ml-2 text-slate-400">
+                <div className="min-w-0 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAttachment(att)}
+                    className="font-medium text-amber-300 hover:text-amber-200 hover:underline text-left break-all cursor-pointer"
+                    title="View file in app"
+                  >
+                    {att.originalName}
+                  </button>
+                  <span className="text-slate-400 shrink-0">
                     ({Math.ceil(att.sizeBytes / 1024)} KB &bull; {att.mimeType})
                   </span>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenAttachment(att)}
+                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2.5 py-1 text-slate-200 hover:bg-slate-800 transition"
+                  >
+                    <Eye className="h-3 w-3 text-amber-300" />
+                    View
+                  </button>
+
                   {att.indexedAt ? (
                     <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
                       Indexed for RAG
@@ -526,6 +666,97 @@ export default function AssignmentDetailPage() {
           </div>
         )}
       </div>
+
+      {/* In-App Document Reader Modal */}
+      {viewerOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={closeViewer}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[88vh] rounded-2xl border border-slate-700 bg-slate-900 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-5 py-3.5 bg-slate-950/70">
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold text-white truncate">
+                  {viewerDoc?.originalName || 'Document Viewer'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {viewerDoc?.mimeType || ''}
+                  {viewerDoc?.sizeBytes ? ` • ${Math.ceil(viewerDoc.sizeBytes / 1024)} KB` : ''}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {viewerDoc?.objectUrl && (
+                  <a
+                    href={viewerDoc.objectUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition"
+                  >
+                    Open in Tab
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={closeViewer}
+                  aria-label="Close document viewer"
+                  className="rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white transition"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto p-5 bg-slate-950/50">
+              {viewerLoading && (
+                <div className="py-16 text-center text-xs text-slate-400">
+                  Loading document preview...
+                </div>
+              )}
+
+              {!viewerLoading && viewerError && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-950/50 p-4 text-xs text-rose-200">
+                  {viewerError}
+                </div>
+              )}
+
+              {!viewerLoading && !viewerError && viewerDoc?.mimeType === 'text/plain' && (
+                <pre className="whitespace-pre-wrap break-words rounded-xl border border-slate-800 bg-slate-950 p-4 text-xs sm:text-sm leading-relaxed text-slate-200 font-mono">
+                  {viewerDoc.textContent || '(Empty text file)'}
+                </pre>
+              )}
+
+              {!viewerLoading &&
+                !viewerError &&
+                viewerDoc?.mimeType === 'application/pdf' &&
+                viewerDoc?.objectUrl && (
+                  <iframe
+                    src={viewerDoc.objectUrl}
+                    title={viewerDoc.originalName}
+                    className="w-full h-[68vh] rounded-xl border border-slate-800 bg-white"
+                  />
+                )}
+
+              {!viewerLoading &&
+                !viewerError &&
+                (viewerDoc?.mimeType === 'image/png' ||
+                  viewerDoc?.mimeType === 'image/jpeg') &&
+                viewerDoc?.objectUrl && (
+                  <div className="flex items-center justify-center">
+                    <img
+                      src={viewerDoc.objectUrl}
+                      alt={viewerDoc.originalName}
+                      className="max-h-[68vh] max-w-full rounded-xl border border-slate-800 object-contain bg-slate-950"
+                    />
+                  </div>
+                )}
+            </div>
+          </div>
+        </div>
+      )}
     </AppShell>
   );
 }
